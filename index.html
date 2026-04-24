@@ -1,0 +1,662 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>纽约下城 — 凝视消融</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #000; overflow: hidden; }
+
+    #dissolve-canvas { position:fixed; top:0; left:0; width:100vw; height:100vh; pointer-events:none; z-index:10; mix-blend-mode:multiply; }
+    #ember-canvas    { position:fixed; top:0; left:0; width:100vw; height:100vh; pointer-events:none; z-index:11; }
+    #gaze-cursor     { position:fixed; width:28px; height:28px; border-radius:50%; border:2px solid rgba(255,120,60,.9); background:rgba(255,80,30,.25); box-shadow:0 0 14px rgba(255,80,30,.6); pointer-events:none; transform:translate(-50%,-50%); z-index:20; display:none; }
+
+    /* ── Status panel ── */
+    #ui { position:fixed; top:16px; left:16px; background:rgba(0,0,0,.65); backdrop-filter:blur(10px); color:#fff; padding:10px 14px; border-radius:10px; font-family:'SF Mono','Menlo',monospace; font-size:12px; z-index:30; line-height:2; border:1px solid rgba(255,255,255,.12); min-width:200px; }
+    #ui .lbl { color:#888; }
+    #reset-btn { margin-top:6px; display:block; width:100%; background:rgba(255,80,30,.7); border:none; color:white; padding:5px 12px; border-radius:5px; font-size:11px; cursor:pointer; }
+    #reset-btn:hover { background:rgba(255,80,30,1); }
+    #gen-toggle-btn { margin-top:4px; display:block; width:100%; background:rgba(60,130,255,.7); border:none; color:white; padding:5px 12px; border-radius:5px; font-size:11px; cursor:pointer; }
+    #gen-toggle-btn:hover { background:rgba(60,130,255,1); }
+
+    /* ── Scene generator panel ── */
+    #gen-panel {
+      position:fixed; top:16px; right:16px;
+      width:320px; background:rgba(8,12,24,.92);
+      backdrop-filter:blur(16px);
+      border:1px solid rgba(60,130,255,.35);
+      border-radius:14px; padding:18px;
+      z-index:40; display:none;
+      flex-direction:column; gap:10px;
+      font-family:'SF Mono','Menlo',monospace;
+      color:#eee;
+      box-shadow:0 0 40px rgba(60,130,255,.15);
+    }
+    #gen-panel h3 { font-size:14px; color:#8ab4ff; margin-bottom:2px; }
+    #gen-prompt {
+      width:100%; height:90px; resize:vertical;
+      background:rgba(255,255,255,.06);
+      border:1px solid rgba(255,255,255,.15);
+      border-radius:8px; color:#eee;
+      font-size:12px; padding:8px; line-height:1.5;
+      font-family:inherit;
+    }
+    #gen-prompt:focus { outline:none; border-color:rgba(60,130,255,.6); }
+    #gen-model-row { display:flex; gap:6px; align-items:center; font-size:11px; color:#888; }
+    #gen-model { background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.15); color:#ccc; border-radius:6px; padding:3px 8px; font-size:11px; cursor:pointer; }
+    #gen-btn {
+      background:linear-gradient(135deg,#3a82f7,#6c3fc4);
+      border:none; color:white; padding:9px 0;
+      border-radius:8px; font-size:13px; cursor:pointer;
+      font-weight:600; letter-spacing:.3px;
+    }
+    #gen-btn:hover { filter:brightness(1.15); }
+    #gen-btn:disabled { background:#333; cursor:not-allowed; filter:none; }
+    #gen-status { font-size:11px; color:#8ab4ff; min-height:16px; }
+    #gen-progress-bar { width:100%; height:3px; background:rgba(255,255,255,.1); border-radius:2px; overflow:hidden; display:none; }
+    #gen-progress-fill { height:100%; width:0%; background:linear-gradient(90deg,#3a82f7,#6c3fc4); transition:width .4s; }
+
+    /* ── Calibration screen ── */
+    #cal-screen { position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,.93); z-index:100; color:white; font-family:'SF Mono',monospace; }
+    #cal-box { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); text-align:center; max-width:420px; }
+    #cal-box h2 { font-size:22px; margin-bottom:12px; }
+    #cal-box p  { color:#999; font-size:13px; line-height:1.7; margin-bottom:8px; }
+    #start-btn { background:#e63946; border:none; color:white; padding:12px 30px; border-radius:8px; font-size:15px; cursor:pointer; margin-top:8px; }
+    #start-btn:hover { background:#c62b37; }
+    #start-btn:disabled { background:#555; cursor:not-allowed; }
+    #cam-error { color:#f66; font-size:12px; min-height:18px; margin:6px 0; }
+    .cal-dot { position:absolute; width:24px; height:24px; border-radius:50%; background:#e63946; border:2px solid rgba(255,255,255,.8); cursor:pointer; transform:translate(-50%,-50%); display:none; z-index:110; animation:pulse 1.2s ease-in-out infinite; }
+    .cal-dot.done { background:#2ecc71; animation:none; }
+    @keyframes pulse { 0%,100%{box-shadow:0 0 0 0 rgba(230,57,70,.6)} 50%{box-shadow:0 0 0 10px rgba(230,57,70,0)} }
+    #cal-progress { position:fixed; bottom:28px; left:50%; transform:translateX(-50%); color:#ff6; font-size:13px; font-family:monospace; z-index:110; display:none; background:rgba(0,0,0,.6); padding:6px 14px; border-radius:20px; }
+
+    /* ── Loading bar ── */
+    #loading-bar-wrap { position:fixed; bottom:0; left:0; width:100%; height:3px; background:rgba(255,255,255,.1); z-index:200; }
+    #loading-bar { height:100%; width:0%; background:linear-gradient(90deg,#e63946,#ff6b35); transition:width .3s; }
+
+    /* ── Lock hint ── */
+    #lock-hint { position:fixed; bottom:24px; left:50%; transform:translateX(-50%); background:rgba(0,0,0,.6); color:#ccc; font-family:monospace; font-size:12px; padding:7px 16px; border-radius:20px; z-index:30; border:1px solid rgba(255,255,255,.15); pointer-events:none; }
+  </style>
+</head>
+<body>
+
+<canvas id="dissolve-canvas"></canvas>
+<canvas id="ember-canvas"></canvas>
+<div id="gaze-cursor"></div>
+<div id="loading-bar-wrap"><div id="loading-bar"></div></div>
+
+<!-- Status panel -->
+<div id="ui">
+  <div><span class="lbl">场景 </span><span id="scene-status">加载中...</span></div>
+  <div><span class="lbl">眼动 </span><span id="gaze-status">待校准</span></div>
+  <div><span class="lbl">消融区 </span><span id="zone-count">0</span></div>
+  <button id="reset-btn" onclick="resetDissolve()">↺ 重置消融</button>
+  <button id="gen-toggle-btn">🏙 生成新场景 [G]</button>
+</div>
+
+<!-- Scene generator panel -->
+<div id="gen-panel">
+  <h3>🏙 场景生成器</h3>
+  <div id="gen-key-row" style="display:flex;flex-direction:column;gap:4px;">
+    <label style="font-size:10px;color:#666;">World Labs API Key（<a href="https://worldlabs.ai" target="_blank" style="color:#8ab4ff;">worldlabs.ai</a>）</label>
+    <div style="display:flex;gap:6px;">
+      <input id="gen-apikey" type="password" placeholder="粘贴你的 API Key..." style="flex:1;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.15);border-radius:6px;color:#eee;font-size:11px;padding:5px 8px;font-family:inherit;" />
+      <button id="gen-key-save" style="background:rgba(60,200,100,.5);border:none;color:white;padding:5px 10px;border-radius:6px;font-size:11px;cursor:pointer;">保存</button>
+    </div>
+    <div id="gen-key-status" style="font-size:10px;color:#666;min-height:12px;"></div>
+  </div>
+  <textarea id="gen-prompt" placeholder="描述你想要的场景...">New York City lower Manhattan downtown, financial district, skyscrapers, street level view</textarea>
+  <div id="gen-model-row">
+    <span>模型</span>
+    <select id="gen-model">
+      <option value="Marble 0.1-mini">Mini（快速）</option>
+      <option value="Marble 0.1-plus">Plus（高质量）</option>
+    </select>
+  </div>
+  <button id="gen-btn">⚡ 生成场景</button>
+  <div id="gen-progress-bar"><div id="gen-progress-fill"></div></div>
+  <div id="gen-status"></div>
+</div>
+
+<!-- Lock hint -->
+<div id="lock-hint">🖱 点击场景 锁定鼠标视角 &nbsp;|&nbsp; WASD 移动 &nbsp;|&nbsp; E/Q 升降 &nbsp;|&nbsp; Shift 加速 &nbsp;|&nbsp; G 生成新场景</div>
+
+<!-- Calibration -->
+<div id="cal-screen">
+  <div id="cal-box">
+    <h2>👁 眼动追踪校准</h2>
+    <p>允许摄像头后，依次盯住并点击 9 个红点完成校准。<br>校准后凝视城市，高斯喷溅会融化消失。</p>
+    <p style="color:#ff6;font-size:12px;">⚠ 保持头部静止，光线充足效果最佳</p>
+    <p id="cam-error"></p>
+    <button id="start-btn">开始校准 →</button>
+    <p style="margin-top:14px;font-size:11px;color:#555;">或者 <a href="#" id="skip-link" style="color:#888;">跳过（用鼠标模拟）</a></p>
+  </div>
+  <div class="cal-dot" id="cd0" style="left:8%;top:8%"></div>
+  <div class="cal-dot" id="cd1" style="left:50%;top:8%"></div>
+  <div class="cal-dot" id="cd2" style="left:92%;top:8%"></div>
+  <div class="cal-dot" id="cd3" style="left:8%;top:50%"></div>
+  <div class="cal-dot" id="cd4" style="left:50%;top:50%"></div>
+  <div class="cal-dot" id="cd5" style="left:92%;top:50%"></div>
+  <div class="cal-dot" id="cd6" style="left:8%;top:92%"></div>
+  <div class="cal-dot" id="cd7" style="left:50%;top:92%"></div>
+  <div class="cal-dot" id="cd8" style="left:92%;top:92%"></div>
+</div>
+<div id="cal-progress">已校准: <span id="cal-n">0</span> / 9 &nbsp;请点击红点</div>
+
+<!-- ══════════════════════════════════════════════════════════
+     SCRIPT 1 — Synchronous. UI, dissolve, particles, API gen.
+     ══════════════════════════════════════════════════════════ -->
+<script>
+window.onerror = function(msg, src, line) {
+  var el = document.getElementById('cam-error');
+  if (el) el.textContent = 'JS错误: ' + msg + ' (line ' + line + ')';
+};
+
+// ── Canvas setup ──────────────────────────────────────────
+var dCanvas = document.getElementById('dissolve-canvas');
+var dCtx    = dCanvas.getContext('2d');
+var eCanvas = document.getElementById('ember-canvas');
+var eCtx    = eCanvas.getContext('2d');
+
+function resizeCanvases() {
+  dCanvas.width = eCanvas.width = window.innerWidth;
+  dCanvas.height = eCanvas.height = window.innerHeight;
+  dCtx.fillStyle = '#fff';
+  dCtx.fillRect(0, 0, dCanvas.width, dCanvas.height);
+}
+resizeCanvases();
+window.addEventListener('resize', resizeCanvases);
+
+// ── State ─────────────────────────────────────────────────
+var zones = [], embers = [];
+var gazeX = null, gazeY = null;
+var gazeEnabled = false, mouseMode = false;
+var lastGazeX = null, lastGazeY = null, dwellStart = null;
+var lastT = performance.now();
+var DWELL_MS = 400, GROW_PX_S = 80;
+
+// ── Color-matched raster embers ───────────────────────────
+function spawnEmbers(x, y) {
+  // Sample scene color at this screen position
+  var col = (window.sampleSceneColor) ? window.sampleSceneColor(x, y) : [180, 160, 130];
+  var lum = (col[0] + col[1] + col[2]) / 3;
+  if (lum < 30) col = [200, 170, 120]; // too dark → warm fallback
+
+  var n = 18 + Math.floor(Math.random() * 14);
+  for (var i = 0; i < n; i++) {
+    var angle = Math.random() * Math.PI * 2;
+    var speed = 30 + Math.random() * 120;
+    // Vary the color slightly per particle for raster scatter effect
+    var dr = Math.floor((Math.random() - 0.5) * 60);
+    var dg = Math.floor((Math.random() - 0.5) * 60);
+    var db = Math.floor((Math.random() - 0.5) * 60);
+    embers.push({
+      x: x + (Math.random() - 0.5) * 10,
+      y: y + (Math.random() - 0.5) * 10,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - 50,
+      // Pixel size varies: some small dots, some bigger squares
+      size: Math.random() < 0.4 ? (1 + Math.random() * 2) : (2 + Math.random() * 5),
+      isSquare: Math.random() < 0.5,
+      life: 1.0,
+      decay: 0.4 + Math.random() * 0.8,
+      r: Math.min(255, Math.max(0, col[0] + dr)),
+      g: Math.min(255, Math.max(0, col[1] + dg)),
+      b: Math.min(255, Math.max(0, col[2] + db)),
+    });
+  }
+}
+
+// ── Animation loop ────────────────────────────────────────
+function tick(now) {
+  requestAnimationFrame(tick);
+  var dt = Math.min((now - lastT) / 1000, 0.05);
+  lastT = now;
+  var W = dCanvas.width, H = dCanvas.height;
+
+  if (gazeEnabled && gazeX !== null) {
+    var moved = lastGazeX === null ||
+      Math.sqrt((gazeX-lastGazeX)*(gazeX-lastGazeX)+(gazeY-lastGazeY)*(gazeY-lastGazeY)) > 60;
+    if (moved) { dwellStart = now; lastGazeX = gazeX; lastGazeY = gazeY; }
+
+    if (now - dwellStart > DWELL_MS) {
+      var near = null;
+      for (var i = 0; i < zones.length; i++) {
+        var sp = zones[i].screenProj || {x: gazeX, y: gazeY};
+        if (Math.sqrt((sp.x-gazeX)*(sp.x-gazeX)+(sp.y-gazeY)*(sp.y-gazeY)) < 60) { near = zones[i]; break; }
+      }
+      if (!near) {
+        var worldPos = window.gazeToWorldPos ? window.gazeToWorldPos(gazeX, gazeY) : null;
+        zones.push({ worldPos: worldPos, screenX: gazeX, screenY: gazeY, screenProj: {x: gazeX, y: gazeY}, r: 0, maxR: 110 + Math.random() * 80 });
+        spawnEmbers(gazeX, gazeY);
+      }
+    }
+  }
+
+  // Grow zones + re-project to screen each frame
+  for (var i = 0; i < zones.length; i++) {
+    var z = zones[i];
+    if (z.worldPos && window.worldToScreen) {
+      var sp = window.worldToScreen(z.worldPos);
+      if (!sp.behind) z.screenProj = sp;
+    } else {
+      z.screenProj = {x: z.screenX, y: z.screenY};
+    }
+    if (z.r < z.maxR) {
+      var prev = z.r;
+      z.r = Math.min(z.r + GROW_PX_S * dt, z.maxR);
+      if (Math.floor(prev/25) !== Math.floor(z.r/25)) {
+        var sp2 = z.screenProj;
+        spawnEmbers(sp2.x + (Math.random()-.5)*z.r*0.8, sp2.y + (Math.random()-.5)*z.r*0.8);
+      }
+    }
+  }
+
+  // Draw dissolve mask
+  dCtx.fillStyle = '#fff';
+  dCtx.fillRect(0, 0, W, H);
+  for (var i = 0; i < zones.length; i++) {
+    var z = zones[i];
+    if (z.r <= 0) continue;
+    var sx = z.screenProj.x, sy = z.screenProj.y;
+    if (sx < -z.r || sx > W+z.r || sy < -z.r || sy > H+z.r) continue;
+    var g = dCtx.createRadialGradient(sx, sy, 0, sx, sy, z.r);
+    g.addColorStop(0,    'rgba(0,0,0,1)');
+    g.addColorStop(0.5,  'rgba(0,0,0,0.97)');
+    g.addColorStop(0.80, 'rgba(0,0,0,0.6)');
+    g.addColorStop(1,    'rgba(0,0,0,0)');
+    dCtx.fillStyle = g;
+    dCtx.beginPath();
+    dCtx.arc(sx, sy, z.r, 0, Math.PI * 2);
+    dCtx.fill();
+  }
+
+  // Draw raster particles (squares + circles, material-colored)
+  eCtx.clearRect(0, 0, W, H);
+  for (var i = embers.length - 1; i >= 0; i--) {
+    var em = embers[i];
+    em.x  += em.vx * dt;
+    em.y  += em.vy * dt;
+    em.vy += 60 * dt;   // gravity
+    em.life -= em.decay * dt;
+    if (em.life <= 0) { embers.splice(i, 1); continue; }
+    eCtx.globalAlpha = Math.pow(em.life, 1.5);
+    eCtx.fillStyle = 'rgb(' + em.r + ',' + em.g + ',' + em.b + ')';
+    var s = em.size * em.life;
+    if (em.isSquare) {
+      eCtx.fillRect(em.x - s/2, em.y - s/2, s, s);
+    } else {
+      eCtx.beginPath();
+      eCtx.arc(em.x, em.y, s/2, 0, Math.PI*2);
+      eCtx.fill();
+    }
+  }
+  eCtx.globalAlpha = 1;
+
+  document.getElementById('zone-count').textContent = zones.length;
+}
+requestAnimationFrame(tick);
+
+// ── Reset ─────────────────────────────────────────────────
+window.resetDissolve = function() {
+  zones.length = 0; embers.length = 0;
+  dCtx.fillStyle = '#fff';
+  dCtx.fillRect(0, 0, dCanvas.width, dCanvas.height);
+};
+
+// ── Mouse fallback ────────────────────────────────────────
+window.addEventListener('mousemove', function(e) {
+  if (!mouseMode) return;
+  gazeX = e.clientX; gazeY = e.clientY;
+  var gc = document.getElementById('gaze-cursor');
+  gc.style.left = e.clientX + 'px'; gc.style.top = e.clientY + 'px'; gc.style.display = 'block';
+});
+window.addEventListener('mousedown', function(e) {
+  if (!mouseMode) return;
+  gazeEnabled = true; gazeX = e.clientX; gazeY = e.clientY;
+});
+
+// ── Skip → mouse mode ─────────────────────────────────────
+document.getElementById('skip-link').addEventListener('click', function(e) {
+  e.preventDefault();
+  document.getElementById('cal-screen').style.display = 'none';
+  mouseMode = true; gazeEnabled = true;
+  document.getElementById('gaze-status').textContent = '🖱 鼠标模式';
+});
+
+// ── WebGazer calibration ──────────────────────────────────
+var calDots = [];
+for (var i = 0; i < 9; i++) calDots.push(document.getElementById('cd' + i));
+
+function showCalDot(i) {
+  if (i >= 9) { finishCal(); return; }
+  var dot = calDots[i];
+  dot.style.display = 'block';
+  dot.onclick = (function(idx, d) {
+    return function() {
+      d.classList.add('done');
+      document.getElementById('cal-n').textContent = idx + 1;
+      var rect = d.getBoundingClientRect();
+      if (typeof webgazer !== 'undefined') webgazer.recordScreenPosition(rect.left + 12, rect.top + 12);
+      setTimeout(function() { d.style.display = 'none'; showCalDot(idx + 1); }, 300);
+    };
+  })(i, dot);
+}
+
+function finishCal() {
+  document.getElementById('cal-screen').style.display = 'none';
+  document.getElementById('cal-progress').style.display = 'none';
+  if (typeof webgazer !== 'undefined') webgazer.showVideoPreview(false);
+  gazeEnabled = true;
+  document.getElementById('gaze-status').textContent = '✅ 追踪中';
+}
+
+function updateGaze(data) {
+  if (!data) return;
+  gazeX = data.x; gazeY = data.y;
+  var gc = document.getElementById('gaze-cursor');
+  gc.style.left = data.x + 'px'; gc.style.top = data.y + 'px'; gc.style.display = 'block';
+}
+
+document.getElementById('start-btn').addEventListener('click', function() {
+  var btn = this;
+  btn.disabled = true; btn.textContent = '加载中...';
+  document.getElementById('cam-error').textContent = '';
+  var s = document.createElement('script');
+  s.src = 'https://webgazer.cs.brown.edu/webgazer.js';
+  s.onerror = function() {
+    document.getElementById('cam-error').textContent = 'WebGazer 加载失败';
+    btn.disabled = false; btn.textContent = '开始校准 →';
+  };
+  s.onload = function() {
+    btn.textContent = '正在访问摄像头...';
+    try {
+      webgazer.setGazeListener(updateGaze);
+      webgazer.begin();
+      setTimeout(function() {
+        try { webgazer.showVideoPreview(true); } catch(e) {}
+        try { webgazer.showPredictionPoints(false); } catch(e) {}
+        document.getElementById('cal-box').style.display = 'none';
+        document.getElementById('cal-progress').style.display = 'block';
+        showCalDot(0);
+      }, 1500);
+    } catch(e) {
+      document.getElementById('cam-error').textContent = '初始化错误: ' + e.message;
+      btn.disabled = false; btn.textContent = '开始校准 →';
+    }
+  };
+  document.head.appendChild(s);
+});
+
+// ── Scene generator UI ────────────────────────────────────
+var genPanel = document.getElementById('gen-panel');
+
+function toggleGenPanel() {
+  genPanel.style.display = genPanel.style.display === 'flex' ? 'none' : 'flex';
+}
+
+document.getElementById('gen-toggle-btn').addEventListener('click', toggleGenPanel);
+document.addEventListener('keydown', function(e) {
+  if (e.code === 'KeyG' && !e.target.matches('textarea,input')) toggleGenPanel();
+});
+
+var WL_API_KEY = localStorage.getItem('wl_api_key') || '';
+var WL_API     = 'https://api.worldlabs.ai/marble/v1';
+
+// Load saved key into input on panel open
+function initKeyInput() {
+  var inp = document.getElementById('gen-apikey');
+  var sts = document.getElementById('gen-key-status');
+  if (WL_API_KEY) { inp.value = WL_API_KEY; sts.textContent = '✅ Key 已加载'; sts.style.color = '#4caf50'; }
+  document.getElementById('gen-key-save').addEventListener('click', function() {
+    var v = inp.value.trim();
+    if (!v) { sts.textContent = '请先输入 Key'; sts.style.color = '#f66'; return; }
+    WL_API_KEY = v;
+    localStorage.setItem('wl_api_key', v);
+    sts.textContent = '✅ 已保存'; sts.style.color = '#4caf50';
+  });
+}
+initKeyInput();
+
+document.getElementById('gen-btn').addEventListener('click', async function() {
+  var prompt = document.getElementById('gen-prompt').value.trim();
+  var model  = document.getElementById('gen-model').value;
+  if (!prompt) return;
+  if (!WL_API_KEY) {
+    document.getElementById('gen-status').textContent = '❌ 请先在上方输入并保存 API Key';
+    return;
+  }
+
+  var btn      = this;
+  var statusEl = document.getElementById('gen-status');
+  var progBar  = document.getElementById('gen-progress-bar');
+  var progFill = document.getElementById('gen-progress-fill');
+
+  btn.disabled = true;
+  progBar.style.display = 'block';
+  progFill.style.width = '5%';
+  statusEl.textContent = '⏳ 发送请求...';
+
+  try {
+    // 1. Generate
+    var res = await fetch(WL_API + '/worlds:generate', {
+      method: 'POST',
+      headers: { 'WLT-Api-Key': WL_API_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ world_prompt: { type: 'text', text_prompt: prompt }, model: model })
+    });
+    var op = await res.json();
+    if (op.detail) throw new Error(JSON.stringify(op.detail));
+    progFill.style.width = '15%';
+    statusEl.textContent = '🔄 生成中（约 30-60 秒）...';
+
+    // 2. Poll
+    var spzUrl = await pollOperation(op.operation_id, statusEl, progFill);
+
+    // 3. Download
+    statusEl.textContent = '⬇ 下载场景...';
+    progFill.style.width = '85%';
+    var blobRes = await fetch(spzUrl);
+    var blob    = await blobRes.blob();
+    var blobUrl = URL.createObjectURL(blob);
+    progFill.style.width = '100%';
+
+    // 4. Load into scene
+    if (window.loadNewScene) {
+      window.loadNewScene(blobUrl);
+      statusEl.textContent = '✅ 场景已加载！';
+      window.resetDissolve();
+      document.getElementById('scene-status').textContent = '✅ 新场景';
+    }
+  } catch(e) {
+    statusEl.textContent = '❌ ' + e.message;
+  }
+  btn.disabled = false;
+  setTimeout(function() { progBar.style.display = 'none'; progFill.style.width = '0%'; }, 2000);
+});
+
+async function pollOperation(opId, statusEl, progFill) {
+  var p = 15;
+  while (true) {
+    await new Promise(function(r) { setTimeout(r, 3000); });
+    var res  = await fetch(WL_API + '/operations/' + opId, { headers: { 'WLT-Api-Key': WL_API_KEY } });
+    var data = await res.json();
+    if (data.done) {
+      if (data.error) throw new Error(data.error.message || '生成失败');
+      var urls = data.response.assets.splats.spz_urls;
+      return urls['500k'] || urls['100k'] || urls['full_res'];
+    }
+    p = Math.min(p + 5, 80);
+    progFill.style.width = p + '%';
+    var desc = data.metadata && data.metadata.progress && data.metadata.progress.description;
+    statusEl.textContent = '🔄 ' + (desc || '生成中...');
+  }
+}
+</script>
+
+<!-- Import map -->
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdnjs.cloudflare.com/ajax/libs/three.js/0.180.0/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
+    "@sparkjsdev/spark": "https://sparkjs.dev/releases/spark/2.0.0/spark.module.js"
+  }
+}
+</script>
+
+<!-- ══════════════════════════════════════════════════════════
+     SCRIPT 2 — Module: Three.js + Spark renderer + FPS controls
+     ══════════════════════════════════════════════════════════ -->
+<script type="module">
+import * as THREE from 'three';
+import { SparkRenderer, SplatMesh } from '@sparkjsdev/spark';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+// ── Renderer ──────────────────────────────────────────────
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.setClearColor(0x000000, 1);
+renderer.domElement.style.cssText = 'position:fixed;top:0;left:0;z-index:1;';
+document.body.prepend(renderer.domElement);
+
+window.addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+// Sample a pixel from the rendered scene (used for particle colors)
+window.sampleSceneColor = (sx, sy) => {
+  const canvas = renderer.domElement;
+  const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+  if (!gl) return [180, 160, 130];
+  const dpr = Math.min(devicePixelRatio, 2);
+  const buf = new Uint8Array(4);
+  gl.readPixels(Math.round(sx * dpr), Math.round(canvas.height - sy * dpr), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+  return [buf[0], buf[1], buf[2]];
+};
+
+// ── Scene & Camera ────────────────────────────────────────
+const scene  = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.01, 1000);
+camera.position.set(0, 0, 0);
+camera.rotation.order = 'YXZ';
+
+// ── Spark ─────────────────────────────────────────────────
+const spark = new SparkRenderer({ renderer });
+scene.add(spark);
+
+// ── Load NYC splat ────────────────────────────────────────
+let prog = 0;
+const progT = setInterval(() => {
+  prog = Math.min(prog + Math.random() * 3, 90);
+  document.getElementById('loading-bar').style.width = prog + '%';
+  document.getElementById('scene-status').textContent = '加载 ' + prog.toFixed(0) + '%';
+}, 250);
+
+let currentSplat = null;
+
+function loadSplat(url, label) {
+  if (currentSplat) { scene.remove(currentSplat); currentSplat = null; }
+  const splat = new SplatMesh({ url });
+  splat.position.set(0, 0, -2);
+  splat.rotation.z = Math.PI;
+  scene.add(splat);
+  currentSplat = splat;
+  return splat;
+}
+
+const splat = loadSplat('./scene_500k.spz', '纽约下城');
+
+function markLoaded() {
+  clearInterval(progT);
+  document.getElementById('loading-bar').style.width = '100%';
+  document.getElementById('scene-status').textContent = '✅ 纽约下城';
+  setTimeout(() => document.getElementById('loading-bar-wrap').style.display = 'none', 600);
+  markLoaded = () => {};
+}
+if (splat.addEventListener) splat.addEventListener('load', markLoaded);
+setTimeout(markLoaded, 12000);
+
+// Expose scene loader for generator UI
+window.loadNewScene = (url) => {
+  loadSplat(url, '新场景');
+  document.getElementById('loading-bar-wrap').style.display = 'block';
+  document.getElementById('loading-bar').style.width = '100%';
+  setTimeout(() => document.getElementById('loading-bar-wrap').style.display = 'none', 1200);
+};
+
+// ── Collider mesh for raycasting ──────────────────────────
+const raycaster = new THREE.Raycaster();
+let colliderMeshes = [];
+
+new GLTFLoader().load('./collider.glb', (gltf) => {
+  gltf.scene.traverse(obj => {
+    if (obj.isMesh) { obj.visible = false; colliderMeshes.push(obj); }
+  });
+  gltf.scene.rotation.z = Math.PI;
+  gltf.scene.position.set(0, 0, -2);
+  scene.add(gltf.scene);
+});
+
+window.gazeToWorldPos = (sx, sy) => {
+  const ndc = new THREE.Vector2((sx / innerWidth) * 2 - 1, (sy / innerHeight) * -2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  if (colliderMeshes.length > 0) {
+    const hits = raycaster.intersectObjects(colliderMeshes, false);
+    if (hits.length > 0) return hits[0].point.clone();
+  }
+  return raycaster.ray.at(5, new THREE.Vector3());
+};
+
+const _tmp = new THREE.Vector3();
+window.worldToScreen = (wp) => {
+  _tmp.set(wp.x, wp.y, wp.z).project(camera);
+  return { x: (_tmp.x + 1) * innerWidth / 2, y: (-_tmp.y + 1) * innerHeight / 2, behind: _tmp.z > 1 };
+};
+
+// ── FPS Controls ──────────────────────────────────────────
+const keys = {};
+document.addEventListener('keydown', e => { keys[e.code] = true; });
+document.addEventListener('keyup',   e => { keys[e.code] = false; });
+let yaw = 0, pitch = 0, locked = false;
+
+renderer.domElement.addEventListener('click', () => { if (!locked) renderer.domElement.requestPointerLock(); });
+document.addEventListener('pointerlockchange', () => {
+  locked = document.pointerLockElement === renderer.domElement;
+  document.getElementById('lock-hint').style.display = locked ? 'none' : 'block';
+});
+document.addEventListener('mousemove', e => {
+  if (!locked) return;
+  yaw   -= e.movementX * 0.002;
+  pitch  = Math.max(-1.4, Math.min(1.4, pitch - e.movementY * 0.002));
+});
+
+// ── Render loop ───────────────────────────────────────────
+let lastMs = 0;
+const fwd = new THREE.Vector3(), right = new THREE.Vector3();
+renderer.setAnimationLoop(ms => {
+  const dt = Math.min((ms - lastMs) / 1000, 0.05);
+  lastMs = ms;
+  camera.rotation.y = yaw;
+  camera.rotation.x = pitch;
+
+  const spd = (keys['ShiftLeft'] || keys['ShiftRight']) ? 6 : 2;
+  fwd.set(-Math.sin(yaw), 0, -Math.cos(yaw));
+  right.set(Math.cos(yaw), 0, -Math.sin(yaw));
+
+  if (keys['KeyW'] || keys['ArrowUp'])    camera.position.addScaledVector(fwd,   spd * dt);
+  if (keys['KeyS'] || keys['ArrowDown'])  camera.position.addScaledVector(fwd,  -spd * dt);
+  if (keys['KeyA'] || keys['ArrowLeft'])  camera.position.addScaledVector(right, -spd * dt);
+  if (keys['KeyD'] || keys['ArrowRight']) camera.position.addScaledVector(right,  spd * dt);
+  if (keys['KeyE'] || keys['Space'])      camera.position.y += spd * dt;
+  if (keys['KeyQ'] || keys['KeyC'])       camera.position.y -= spd * dt;
+
+  renderer.render(scene, camera);
+});
+</script>
+
+</body>
+</html>
